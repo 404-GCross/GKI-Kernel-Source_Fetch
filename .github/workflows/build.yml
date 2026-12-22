@@ -29,127 +29,82 @@ jobs:
     name: "源码 ${{ inputs.kernel_version }}.${{ inputs.sub_level }}-${{ inputs.os_patch_level }}"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      ANDROID_VERSION: ${{ inputs.android_version }}
+      KERNEL_VERSION: ${{ inputs.kernel_version }}
+      SUB_LEVEL: ${{ inputs.sub_level }}
+      OS_PATCH_LEVEL: ${{ inputs.os_patch_level }}
 
     steps:
-      - name: 打印配置摘要
-        run: |
-          echo "========================================"
-          echo "       内核源码拉取配置"
-          echo "========================================"
-          echo "Android 版本  : ${{ inputs.android_version }}"
-          echo "内核版本      : ${{ inputs.kernel_version }}"
-          echo "子版本号      : ${{ inputs.sub_level }}"
-          echo "补丁级别      : ${{ inputs.os_patch_level }}"
-          echo "========================================"
-
-      - name: 清理磁盘空间
-        uses: endersonmenezes/free-disk-space@v3
-        with:
-          remove_android: true
-          remove_dotnet: true
-          remove_haskell: true
-          remove_tool_cache: true
-          remove_swap: true
-          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
-          remove_packages_one_command: true
-          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle"
-          rm_cmd: "rmz"
-          rmz_version: "3.1.1"
-          testing: false
-
-      - name: 检出代码仓库
-        uses: actions/checkout@v4
-
-      - name: 初始化目录与环境变量
-        run: |
-          CONFIG="${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}"
-          KERNEL_ROOT="$GITHUB_WORKSPACE/$CONFIG"
-          mkdir -p "$KERNEL_ROOT"
-
-          cat >> $GITHUB_ENV << EOF
-          CONFIG=$CONFIG
-          KERNEL_ROOT=$KERNEL_ROOT
-          EOF
-
-          mkdir -p "$GITHUB_WORKSPACE/git-repo"
-          curl -L https://storage.googleapis.com/git-repo-downloads/repo -o "$GITHUB_WORKSPACE/git-repo/repo"
-          chmod 0755 "$GITHUB_WORKSPACE/git-repo/repo"
-          echo "$GITHUB_WORKSPACE/git-repo" >> "$GITHUB_PATH"
-          echo "REPO=$GITHUB_WORKSPACE/git-repo/repo" >> $GITHUB_ENV
-
-      - name: 配置 Git
-        run: |
-          git config --global user.name "BuildBot"
-          git config --global user.email "BuildGkiKernel@gmail.com"
-
       - name: 同步内核源码
-        working-directory: ${{ env.KERNEL_ROOT }}
         run: |
-          FORMATTED_BRANCH="${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.os_patch_level }}"
-          echo "初始化 repo，分支: common-${FORMATTED_BRANCH}"
+          set -euo pipefail
+          AOSP=https://android.googlesource.com/kernel
+          BRANCH="$ANDROID_VERSION-$KERNEL_VERSION-$OS_PATCH_LEVEL"
+          git init -q "$RUNNER_TEMP/common"
+          cd "$RUNNER_TEMP/common"
 
-          $REPO init -u https://android.googlesource.com/kernel/manifest -b common-${FORMATTED_BRANCH} --repo-rev=v2.16
+          retry_git() {
+            local attempt wait
+            for attempt in 1 2 3; do
+              if git "$@"; then return 0; fi
+              if (( attempt < 3 )); then
+                wait=$(( attempt * 30 + RANDOM % 15 ))
+                echo "git $1 失败，等待 $wait 秒后重试..." >&2
+                sleep "$wait"
+              fi
+            done
+            return 1
+          }
 
-          REMOTE_BRANCH=$(git ls-remote https://android.googlesource.com/kernel/common ${FORMATTED_BRANCH})
-          DEFAULT_MANIFEST_PATH=.repo/manifests/default.xml
-
-          if grep -q deprecated <<< "$REMOTE_BRANCH"; then
-            echo "检测到已弃用的分支，调整 manifest"
-            sed -i "s/\"${FORMATTED_BRANCH}\"/\"deprecated\/${FORMATTED_BRANCH}\"/g" $DEFAULT_MANIFEST_PATH
-          fi
-
-          # 带重试的 repo sync，应对 Google 服务器间歇性限制
-          REPO_SYNC_MAX_RETRIES=3
-          for i in $(seq 1 $REPO_SYNC_MAX_RETRIES); do
-            echo "repo sync 尝试 $i/$REPO_SYNC_MAX_RETRIES ..."
-            if $REPO --trace sync -c -j4 --no-tags --fail-fast; then
-              echo "repo sync 成功！"
-              break
-            fi
-            if [ $i -lt $REPO_SYNC_MAX_RETRIES ]; then
-              WAIT=$(( i * 30 + RANDOM % 15 ))
-              echo "repo sync 失败，等待 ${WAIT} 秒后重试..."
-              sleep $WAIT
-            else
-              echo "repo sync 最终失败！"
-              exit 1
-            fi
+          # 仅在查询成功但两个分支都不存在时，才回退到 superproject。
+          heads=$(retry_git ls-remote --heads "$AOSP/common" \
+            "refs/heads/$BRANCH" "refs/heads/deprecated/$BRANCH")
+          for ref in "$BRANCH" "deprecated/$BRANCH"; do
+            sha=$(awk -v ref="refs/heads/$ref" '$2 == ref {print $1}' <<< "$heads")
+            [[ -z "$sha" ]] || break
           done
 
-      - name: 提取实际子版本号
-        run: |
-          ACTUAL_SUBLEVEL="${{ inputs.sub_level }}"
-          if [[ -f "$KERNEL_ROOT/common/Makefile" ]]; then
-            EXTRACTED=$(grep '^SUBLEVEL = ' "$KERNEL_ROOT/common/Makefile" | awk '{print $3}')
-            [[ -n "$EXTRACTED" ]] && ACTUAL_SUBLEVEL="$EXTRACTED"
+          if [[ -z "$sha" ]]; then
+            ref="common-$BRANCH"
+            echo "常规和 deprecated 分支均不存在，读取 superproject/$ref 的 common 提交"
+            retry_git fetch --depth=1 --no-tags "$AOSP/superproject" "refs/heads/$ref"
+            sha=$(git ls-tree FETCH_HEAD -- common | awk '$1 == "160000" && $2 == "commit" && $4 == "common" {print $3}')
           fi
-          echo "ACTUAL_SUBLEVEL=$ACTUAL_SUBLEVEL" >> $GITHUB_ENV
-          REAL_CONFIG="${{ inputs.android_version }}-${{ inputs.kernel_version }}-${ACTUAL_SUBLEVEL}-common"
-          echo "REAL_CONFIG=$REAL_CONFIG" >> $GITHUB_ENV
-          echo "实际子版本号: $ACTUAL_SUBLEVEL → 配置标识: $REAL_CONFIG"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::无法确定 $BRANCH 的 kernel/common 提交"
+            exit 1
+          fi
+
+          echo "拉取 kernel/common: $ref → $sha"
+          retry_git fetch --depth=1 --no-tags "$AOSP/common" "$sha"
+          git checkout -q --detach "$sha"
+
+      - name: 校验内核版本
+        working-directory: ${{ runner.temp }}/common
+        run: |
+          set -euo pipefail
+          major=$(awk '$1 == "VERSION" && $2 == "=" {print $3}' Makefile)
+          minor=$(awk '$1 == "PATCHLEVEL" && $2 == "=" {print $3}' Makefile)
+          sublevel=$(awk '$1 == "SUBLEVEL" && $2 == "=" {print $3}' Makefile)
+          if [[ "$major.$minor" != "$KERNEL_VERSION" || ! "$sublevel" =~ ^[0-9]+$ ||
+                ( "$SUB_LEVEL" != X && "$sublevel" != "$SUB_LEVEL" ) ]]; then
+            echo "::error::内核版本不匹配：期望 $KERNEL_VERSION.$SUB_LEVEL，实际 $major.$minor.$sublevel"
+            exit 1
+          fi
+          echo "内核版本校验通过：$major.$minor.$sublevel"
+          echo "TARGET_BRANCH=$ANDROID_VERSION-$KERNEL_VERSION-$sublevel-common" >> "$GITHUB_ENV"
 
       - name: 推送源码到代码仓库
+        working-directory: ${{ runner.temp }}/common
         env:
           TARGET_REPO: "404-GCross/GKI-Kernel-Source_Fetch"
-          TARGET_BRANCH: "${{ env.REAL_CONFIG }}"
           GIT_TOKEN: ${{ secrets.SCRIPT_REPO_PAT }}
         run: |
           set -euo pipefail
 
-          # 只推送 common/ 内核源码目录，忽略 manifest 中的其他项目（工具链等）
-          KERNEL_SRC_DIR="$KERNEL_ROOT/common"
-          if [ ! -d "$KERNEL_SRC_DIR" ]; then
-            echo "错误: common/ 目录不存在"
-            exit 1
-          fi
-
-          cd "$KERNEL_SRC_DIR"
-
-          echo "清理 .repo 和残留 .git 目录..."
-          rm -rf "$KERNEL_ROOT/.repo"
-          find "$KERNEL_ROOT" -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
-
           echo "初始化 Git 仓库（仅 common/ 内核源码）..."
+          rm -rf .git
           mkdir -p .git/info
           git init -q --template=
 
@@ -178,7 +133,7 @@ jobs:
           git add . > /dev/null 2>&1
 
           echo "提交更改..."
-          git commit -q -m "Kernel source ${{ env.REAL_CONFIG }} (patch ${{ inputs.os_patch_level }})"
+          git commit -q -m "Kernel source $TARGET_BRANCH (patch $OS_PATCH_LEVEL)"
 
           # 压缩优化
           echo "优化仓库..."
