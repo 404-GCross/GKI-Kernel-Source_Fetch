@@ -178,18 +178,21 @@ def check_tools(root, files, kernel):
         return (file.is_file() and os.access(file, os.X_OK) and file.resolve().relative_to(root) in files
                 and (Path(path) in files or any(parent in files for parent in Path(path).parents)))
 
-    def require(pattern):
-        if not any(executable(p.relative_to(root)) for p in root.glob(pattern)):
-            raise ValueError(f'缺少可执行依赖: {pattern}')
+    def require(*patterns):
+        if not any(executable(p.relative_to(root)) for pattern in patterns for p in root.glob(pattern)):
+            raise ValueError(f'缺少可执行依赖: {" 或 ".join(patterns)}')
 
-    require('prebuilts/clang/host/linux-x86/*/bin/clang')
-    require('prebuilts/clang/host/linux-x86/*/bin/ld.lld')
-    if kernel in ('6.6', '6.12', '6.18') or (root / 'prebuilts/rust').exists():
-        require('prebuilts/rust/**/bin/rustc')
+    # Android 12 uses prebuilts-master; newer manifests move Bazel and Rust independently.
+    for tool in ('clang', 'ld.lld'):
+        require(f'prebuilts/clang/host/linux-x86/*/bin/{tool}',
+                f'prebuilts-master/clang/host/linux-x86/*/bin/{tool}')
+    rust_dirs = ('prebuilts/rust', 'prebuilts/rust-toolchain')
+    if kernel in ('6.6', '6.12', '6.18') or any((root / d).exists() for d in rust_dirs):
+        require(*(f'{d}/**/bin/rustc' for d in rust_dirs))
     if kernel.startswith('5.') and executable('build/build.sh'):
         return 'build.sh'
     require('tools/bazel')
-    require('prebuilts/bazel/linux-x86_64/bazel*')
+    require('prebuilts/bazel/linux-x86_64/bazel', 'prebuilts/kernel-build-tools/bazel/linux-x86_64/bazel')
     if not any(p.is_relative_to('build/kernel/kleaf') for p in files):
         raise ValueError('缺少 build/kernel/kleaf')
     return 'bazel'

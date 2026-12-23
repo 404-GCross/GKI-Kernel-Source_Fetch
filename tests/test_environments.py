@@ -152,6 +152,21 @@ class EnvironmentTests(unittest.TestCase):
         meta, _ = build.prepare(self.root, 'android12', '5.10', 'lts', self.lock, self.common)
         self.assertEqual(meta['build_system'], 'build.sh')
 
+    def test_aosp_tool_locations(self):
+        self.project('prebuilts-master', ['clang/host/linux-x86/clang-r1/bin/clang',
+                                          'clang/host/linux-x86/clang-r1/bin/ld.lld'])
+        self.project('prebuilts/kernel-build-tools', ['bazel/linux-x86_64/bazel'])
+        self.project('prebuilts/rust-toolchain', ['linux-x86/1.91.1.p5/bin/rustc'])
+        ET.SubElement(self.lock[0], 'linkfile', src='build.sh', dest='build/build.sh')
+        (self.root / 'build/build.sh').symlink_to('kernel/build.sh')
+        files, _, _ = build.checked_files(self.root, self.lock, self.common)
+        old = {p for p in files if not p.is_relative_to('prebuilts/clang')}
+        self.assertEqual(build.check_tools(self.root, old, '5.10'), 'build.sh')
+        newer = {p for p in files if not p.is_relative_to('prebuilts/bazel')}
+        self.assertEqual(build.check_tools(self.root, newer, '6.12'), 'bazel')
+        newest = {p for p in newer if not p.is_relative_to('prebuilts/rust')}
+        self.assertEqual(build.check_tools(self.root, newest, '6.18'), 'bazel')
+
     def test_exclude_before_sync(self):
         (self.root / '.repo').mkdir()
         original = copy.deepcopy(self.lock)
