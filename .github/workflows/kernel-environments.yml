@@ -1,0 +1,124 @@
+name: GKI 构建环境包（不含 common）
+
+on:
+  workflow_dispatch:
+    inputs:
+      series:
+        description: Android / 内核系列（all 为全部六个系列）
+        type: choice
+        required: true
+        default: android16-6.12
+        options:
+          - android12-5.10
+          - android13-5.15
+          - android14-6.1
+          - android15-6.6
+          - android16-6.12
+          - android17-6.18
+          - all
+      patch:
+        description: AOSP manifest 月份 YYYY-MM 或 lts（全部系列推荐 lts）
+        type: string
+        required: true
+        default: lts
+
+# Stable tag and per-ID releases are shared across all branches and manual dispatches.
+concurrency:
+  group: gki-build-environments
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: targets
+        env:
+          SERIES: ${{ inputs.series }}
+          PATCH_LEVEL: ${{ inputs.patch }}
+        run: |
+          rows=$(python3 scripts/kernel_targets.py environment --series "$SERIES" --patch "$PATCH_LEVEL")
+          echo "matrix=$rows" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: ${{ matrix.android_version }}-${{ matrix.kernel_version }}-${{ matrix.os_patch_level }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 清理磁盘空间
+        uses: endersonmenezes/free-disk-space@v3
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_swap: true
+          remove_folders: /usr/share/swift /usr/local/lib/android /usr/local/share/chromium
+      - name: 准备 repo 和 zstd
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --retry 3 -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$RUNNER_TEMP/bin/repo"
+          chmod +x "$RUNNER_TEMP/bin/repo"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+      - name: 仅同步并锁定构建依赖
+        env:
+          ANDROID: ${{ matrix.android_version }}
+          KERNEL: ${{ matrix.kernel_version }}
+          PATCH_LEVEL: ${{ matrix.os_patch_level }}
+        run: python3 scripts/build_environment.py "$ANDROID" "$KERNEL" "$PATCH_LEVEL" "$RUNNER_TEMP/package"
+      - name: 复用或发布已校验的分卷
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/environment_release.py package "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: env-record-${{ matrix.android_version }}-${{ matrix.kernel_version }}
+          path: ${{ runner.temp }}/package/common-*.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  index:
+    name: 全部成功后合并环境索引
+    needs: [prepare, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: env-record-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/records
+      - name: 校验分卷并发布 environments.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGETS: ${{ needs.prepare.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          python3 scripts/environment_release.py index "$RUNNER_TEMP/records" | tee -a "$GITHUB_STEP_SUMMARY"

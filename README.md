@@ -15,6 +15,8 @@
 
 一键拉取全部完整源码：手动触发后会按 `data/` 中记录的全部版本拉取完整 AOSP kernel manifest 工作树，并分包推送到 Release。
 
+**只需要可复用的工具链和构建脚本？** 参见 [GKI 构建环境包与独立源码](docs/build-environments.md)。环境包和 `common/` 可分别下载。`data/` 是待同步目标，实际可用的环境以 [environments.json](https://github.com/404-GCross/GKI-Kernel-Source_Fetch/releases/download/gki-build-environments/environments.json) 为准，源码以实际存在的 Git 分支为准。首次发布前索引地址可能返回 404。
+
 ---
 
 ## 🚀 快速开始
@@ -51,7 +53,8 @@ bash <(curl -sSL https://gh-proxy.com/https://raw.githubusercontent.com/404-GCro
 - `一键拉取全部完整源码并推送 Release`：手动触发，按 `data/` 中记录的全部版本拉取完整 AOSP kernel manifest 工作树（源码、构建脚本、prebuilts/toolchain 等），按自动分卷大小压缩后上传到自动生成的 GitHub Release（tag 格式为 all-full-kernel-sources-YYYYMMDD-RUN_ID）。
 - 一键全量 Release 上传完成后，会自动更新 `fetch_kernel_source.sh` 与 `fetch_kernel_source_no-extract.sh` 中的 `REPO` / `TAG`，让下载脚本指向最新 Release。
 - `完整源码环境分包发布` / `完整源码环境发布-*` / `完整源码环境发布-自定义`：手动触发单个版本或单个 Android/kernel 系列，拉取完整源码环境并上传到自动生成的 Release，方便补包或重跑失败版本。
-- `每月同步内核源码目录 (common/)`：唯一仅获取 `common/` 内核源码目录的 workflow，可手动触发，也会每月 1 日自动执行并推送到对应分支。
+- `GKI 构建环境包（不含 common）`：仅手动触发，选择单系列或 `all`，输入月份或 `lts`。按实际依赖复用分卷，批次全部成功才合并独立索引。
+- `每月同步内核源码目录 (common/)`：每月 1 日或手动按 `data/` 同步源码。按月份和 `lts` 区分分支，兼容原有短分支，根目录提供 `source-metadata.json`。不会下载构建环境分卷。
 
 ## 🛠 脚本功能
 
@@ -82,7 +85,7 @@ Android 16	6.12	23 / 30 / 38 / 58 / 69 / 81 等版本
 
 Android 17	6.18	21 等版本
 
-包含 LTS 长期支持版本（小版本号标记为 X），当前数据记录的 LTS 为 5.10.264 / 5.15.211 / 6.1.176 / 6.6.142 / 6.12.92 / 6.18.32。
+包含 LTS 长期支持版本（矩阵中的子版本号标记为 `X`）。实际子版本以同步时读取的 `common/Makefile` 为准。
 
 ## 🔗 相关链接
 原项目：[GKI_KernelSU_SUSFS - 自动化构建 GKI 内核 | 集成 KernelSU + SUSFS](https://github.com/zzh20188/GKI_KernelSU_SUSFS)

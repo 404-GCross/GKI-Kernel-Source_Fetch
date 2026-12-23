@@ -2,7 +2,6 @@ name: 内核源码拉取
 
 permissions:
   contents: write
-  actions: write
 
 on:
   workflow_call:
@@ -19,6 +18,10 @@ on:
       os_patch_level:
         required: true
         type: string
+      environment_binding:
+        required: false
+        type: string
+        default: ''
       release_tag:
         required: false
         type: string
@@ -36,6 +39,13 @@ jobs:
       OS_PATCH_LEVEL: ${{ inputs.os_patch_level }}
 
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            data
+
       - name: 同步内核源码
         run: |
           set -euo pipefail
@@ -68,7 +78,10 @@ jobs:
           if [[ -z "$sha" ]]; then
             ref="common-$BRANCH"
             echo "常规和 deprecated 分支均不存在，读取 superproject/$ref 的 common 提交"
-            retry_git fetch --depth=1 --no-tags "$AOSP/superproject" "refs/heads/$ref"
+            if ! retry_git fetch --depth=1 --no-tags "$AOSP/superproject" "refs/heads/$ref"; then
+              echo "::error::找不到或无法拉取 $BRANCH 对应的 superproject 引用"
+              exit 1
+            fi
             sha=$(git ls-tree FETCH_HEAD -- common | awk '$1 == "160000" && $2 == "commit" && $4 == "common" {print $3}')
           fi
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -79,111 +92,41 @@ jobs:
           echo "拉取 kernel/common: $ref → $sha"
           retry_git fetch --depth=1 --no-tags "$AOSP/common" "$sha"
           git checkout -q --detach "$sha"
+          echo "AOSP_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - name: 校验内核版本
-        working-directory: ${{ runner.temp }}/common
-        run: |
-          set -euo pipefail
-          major=$(awk '$1 == "VERSION" && $2 == "=" {print $3}' Makefile)
-          minor=$(awk '$1 == "PATCHLEVEL" && $2 == "=" {print $3}' Makefile)
-          sublevel=$(awk '$1 == "SUBLEVEL" && $2 == "=" {print $3}' Makefile)
-          if [[ "$major.$minor" != "$KERNEL_VERSION" || ! "$sublevel" =~ ^[0-9]+$ ||
-                ( "$SUB_LEVEL" != X && "$sublevel" != "$SUB_LEVEL" ) ]]; then
-            echo "::error::内核版本不匹配：期望 $KERNEL_VERSION.$SUB_LEVEL，实际 $major.$minor.$sublevel"
-            exit 1
-          fi
-          echo "内核版本校验通过：$major.$minor.$sublevel"
-          echo "TARGET_BRANCH=$ANDROID_VERSION-$KERNEL_VERSION-$sublevel-common" >> "$GITHUB_ENV"
+      - name: 校验内核版本并生成源码元数据
+        env:
+          ENV_BINDING: ${{ inputs.environment_binding }}
+        run: python3 scripts/kernel_targets.py metadata
 
       - name: 推送源码到代码仓库
         working-directory: ${{ runner.temp }}/common
         env:
-          TARGET_REPO: "404-GCross/GKI-Kernel-Source_Fetch"
-          GIT_TOKEN: ${{ secrets.SCRIPT_REPO_PAT }}
+          GH_TOKEN: ${{ secrets.SCRIPT_REPO_PAT || github.token }}
         run: |
           set -euo pipefail
-
-          echo "初始化 Git 仓库（仅 common/ 内核源码）..."
-          rm -rf .git
-          mkdir -p .git/info
-          git init -q --template=
-
+          # 基于原始索引创建无父提交的快照，保留上游 .gitignore 和文件权限。
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # 排除构建产物和二进制文件
-          printf '%s\n' \
-            '*.o' '*.ko' '*.mod' '*.mod.c' '*.symvers' '*.order' \
-            '*.builtin' '*.tmp_*' '.tmp_vmlinux*' 'vmlinux' 'vmlinux.o' \
-            'System.map' 'Module.symvers' 'modules.builtin' 'modules.order' \
-            > .gitignore
-
-          # Git 配置：HTTP/1.1 + 大缓冲区 + 轻度压缩
-          git config --global http.version HTTP/1.1
-          git config --global http.postBuffer 2147483648
-          git config --global http.lowSpeedLimit 0
-          git config --global http.lowSpeedTime 600
-          git config --global core.compression 1
-          git config --global pack.windowMemory "512m"
-          git config --global pack.threads 1
-
-          git checkout -q -b "$TARGET_BRANCH"
-
-          echo "添加文件（仅 common/）..."
-          git add . > /dev/null 2>&1
-
-          echo "提交更改..."
-          git commit -q -m "Kernel source $TARGET_BRANCH (patch $OS_PATCH_LEVEL)"
-
-          # 压缩优化
-          echo "优化仓库..."
-          git gc --aggressive --prune=now --quiet 2>/dev/null || true
-          git repack -adf --window=50 --depth=10 --quiet 2>/dev/null || true
-
-          echo "========================================="
-          echo "推送到 $TARGET_REPO 分支 $TARGET_BRANCH"
-          echo "仓库大小: $(du -sh .git | cut -f1)"
-          echo "文件数:   $(git ls-files | wc -l)"
-          echo "========================================="
-
-          DELAY=$(( RANDOM % 11 + 5 ))
-          echo "等待 ${DELAY} 秒..."
-          sleep $DELAY
-
-          PUSH_URL="https://x-access-token:${GIT_TOKEN}@github.com/${TARGET_REPO}.git"
-
-          MAX_RETRIES=5
-          for i in $(seq 1 $MAX_RETRIES); do
-            echo "推送尝试 $i/$MAX_RETRIES ..."
-            rm -f .git/objects/pack/tmp_pack_*
-
-            # 第 1-2 次普通推送，第 3+ 次用 --no-thin
-            if [ $i -le 2 ]; then
-              PUSH_RESULT=$(git push --force "$PUSH_URL" "$TARGET_BRANCH" 2>&1) && { echo "推送成功！"; exit 0; } || true
-            else
-              echo "  使用 --no-thin 模式重试..."
-              PUSH_RESULT=$(git push --force --no-thin "$PUSH_URL" "$TARGET_BRANCH" 2>&1) && { echo "推送成功！"; exit 0; } || true
+          git config credential.helper '!gh auth git-credential'
+          git config http.version HTTP/1.1
+          git config http.postBuffer 2147483648
+          git add -f -- source-metadata.json
+          snapshot=$(git commit-tree "$(git write-tree)" -m "Kernel source $TARGET_BRANCH ($AOSP_COMMIT)")
+          refs=("+$snapshot:refs/heads/$TARGET_BRANCH")
+          if [[ -n "$LEGACY_BRANCH" ]]; then
+            refs+=("+$snapshot:refs/heads/$LEGACY_BRANCH")
+          fi
+          for i in 1 2 3 4 5; do
+            if git push --atomic --no-thin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "${refs[@]}"; then
+              echo "已发布 $TARGET_BRANCH $LEGACY_BRANCH ($AOSP_COMMIT)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
-
-            # HTTP 500 但 Everything up-to-date = 实际已推送成功
-            if echo "$PUSH_RESULT" | grep -q "Everything up-to-date"; then
-              REMOTE_SHA=$(git ls-remote "$PUSH_URL" "$TARGET_BRANCH" | awk '{print $1}')
-              LOCAL_SHA=$(git rev-parse HEAD)
-              if [ "$REMOTE_SHA" = "$LOCAL_SHA" ]; then
-                echo "远程已存在相同提交 (SHA: ${REMOTE_SHA:0:7})"
-                exit 0
-              fi
-            fi
-
-            echo "$PUSH_RESULT" | tail -5
-
-            if [ $i -lt $MAX_RETRIES ]; then
-              WAIT=$(( i * 60 + RANDOM % 30 ))
-              echo "推送失败，等待 ${WAIT} 秒后重试..."
-              sleep $WAIT
-              git gc --prune=now --quiet 2>/dev/null || true
-            fi
+            if (( i < 5 )); then sleep $((i * 30 + RANDOM % 15)); fi
           done
-
-          echo "推送最终失败！"
           exit 1
+
+      - name: 报告失败目标
+        if: failure()
+        run: |
+          echo "同步失败：$ANDROID_VERSION-$KERNEL_VERSION.$SUB_LEVEL / $OS_PATCH_LEVEL，见失败步骤日志。" >> "$GITHUB_STEP_SUMMARY"

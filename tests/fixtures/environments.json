@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "environments": [
+    {
+      "schema_version": 1,
+      "id": "android16-6.12-0ba02ae8bca6309d73c59c6b",
+      "android_version": "android16",
+      "kernel_version": "6.12",
+      "manifest_branch": "common-android16-6.12-lts",
+      "manifest_branches": ["common-android16-6.12-2026-12", "common-android16-6.12-lts"],
+      "source_commits": {"common-android16-6.12-2026-12": "0123456789abcdef0123456789abcdef01234567"},
+      "dependency_sha256": "0ba02ae8bca6309d73c59c6b68ee4083f141816b2d64d793581412d8635142f3",
+      "manifest": "manifest.lock.xml",
+      "manifest_sha256": "08e1b01bdae0859a2e8f13b143bda68fea0f03c17725053ca482b47e7720a70b",
+      "layout": [["linkfile", "build/kernel/kleaf/bazel.sh", "tools/bazel"], ["linkfile", "common/bazel.WORKSPACE", "WORKSPACE"]],
+      "build_system": "bazel",
+      "release_tag": "gki-env-android16-6.12-0ba02ae8bca6309d73c59c6b",
+      "archive": "env-android16-6.12-0ba02ae8bca6309d73c59c6b.tar.zst",
+      "sha256": "42a46b405dd8e0d3bddb73f9191bb76fdb447a6cb3d2e53fd4c2df92ee0b9396",
+      "parts": [
+        {"name": "env-android16-6.12-0ba02ae8bca6309d73c59c6b.tar.zst.part000", "size": 600, "sha256": "1e2ffef2753dd135352492d4cfa3c28fc2c19c1af1fbc8c27ed30013a2fe2cea"},
+        {"name": "env-android16-6.12-0ba02ae8bca6309d73c59c6b.tar.zst.part001", "size": 219, "sha256": "9e438eefa92752724ad27e5e114ff31e8a0600607b25a59b514cb249092377ce"}
+      ]
+    }
+  ]
+}
