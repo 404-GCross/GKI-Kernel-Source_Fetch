@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android12",
+  "kernel_version": "5.10",
+  "sub_level": "160",
+  "os_patch_level": "2023-02",
+  "aosp_commit": "11518ebf9bcc5beef148d8016900a407ea88dbda",
+  "manifest_branch": "common-android12-5.10-2023-02"
+}
