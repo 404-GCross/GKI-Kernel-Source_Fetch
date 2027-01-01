@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android16",
+  "kernel_version": "6.12",
+  "sub_level": "97",
+  "os_patch_level": "2026-12",
+  "aosp_commit": "2826177254b7c2c71c1cfa53d034f5853ad46552",
+  "manifest_branch": "common-android16-6.12-2026-12"
+}
