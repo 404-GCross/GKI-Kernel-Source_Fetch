@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android17",
+  "kernel_version": "6.18",
+  "sub_level": "70",
+  "os_patch_level": "lts",
+  "aosp_commit": "9a2b741e393318774a1b39b2dbc293e0415e9219",
+  "manifest_branch": "common-android17-6.18-lts"
+}
