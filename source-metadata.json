@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android14",
+  "kernel_version": "6.1",
+  "sub_level": "141",
+  "os_patch_level": "2025-07",
+  "aosp_commit": "61e8d51d003b3c374f430ed35d6db915de7f963a",
+  "manifest_branch": "common-android14-6.1-2025-07"
+}
