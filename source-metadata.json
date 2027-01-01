@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android15",
+  "kernel_version": "6.6",
+  "sub_level": "77",
+  "os_patch_level": "2025-03",
+  "aosp_commit": "8d05d8f2439f6a6659b324db458b27fb2f53bb50",
+  "manifest_branch": "common-android15-6.6-2025-03"
+}
