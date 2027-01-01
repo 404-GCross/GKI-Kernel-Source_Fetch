@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "android_version": "android17",
+  "kernel_version": "6.18",
+  "sub_level": "21",
+  "os_patch_level": "2026-06",
+  "aosp_commit": "3bd165a83a4ba8b35de04dfe4f128a590c50a767",
+  "manifest_branch": "common-android17-6.18-2026-06"
+}
